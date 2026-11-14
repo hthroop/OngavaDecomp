@@ -4,7 +4,7 @@ author: "Heather Throop"
 format: html
 editor: visual
 editor_options: 
-  chunk_output_type: console
+  chunk_output_type: inline
 ---
 
 # Overview
@@ -619,6 +619,17 @@ p_rh_daily   <- plot_filled(daily, "RH",    "Daily mean relative humidity (%)")
 
 p_temp_daily
 p_rh_daily
+
+ggsave(filename = file.path(fig_dir, "gap-filled-daily-T.jpg"),
+       plot = p_temp_daily,
+       device = "jpeg",
+       width = 8, height = 6, dpi = 300)
+
+ggsave(filename = file.path(fig_dir, "gap-filled-daily-RH.jpg"),
+       plot = p_rh_daily,
+       device = "jpeg",
+       width = 8, height = 6, dpi = 300)
+
 ```
 
 ## Observed vs. modeled Kestrel data

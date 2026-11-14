@@ -24,6 +24,14 @@ editor:
 This document is a rendered R markdown (quarto) that was developed to reproduce the analysis for the Decomposition Across Drylands Moisture Drivers 2026 manuscript by Kathe Todd-Brown.
 Heather Throop modified this to use for application of the moisture drivers with the Ongava decomposition experiment.
 
+## History
+2026-11-10: Initial version of moisture drivers adapted for Ongava decomposition experiment (HT)
+2026-11-13: Updates to use the gapfilled Kestrel data and to add data for the Gibbs equilibrium moisture model (HT)
+2026-11-14: Updates to data sources (HT)
+
+## To-Do/Comments
+The big difference between dung and mopane litter is moisture holding capacity and mass per area. These will influence how RH and rainfall affect fraction wet. Can we add a scalar to account for this? Larger decay of dung and more consistent rainfall addition response makes sense in this context. 
+
 # Variable Names
 
 **Experimental design variables**
@@ -228,8 +236,9 @@ DERT_Archives <- config::get()
 ```
 
 ```{r}
-#| label: read-combined-surface-hourly-met-data
+#| label: read-in-met-data
 
+# read in the combined surface and top station data (L2) from the Ongava airstrip met station
 kestrel_L2 <- read_csv(
   file.path(DERT_Archives, "OngavaDungDecay", "MetStationData", "L2_MetKestrelData_hourly.csv"),
   col_types = cols(
@@ -245,8 +254,19 @@ kestrel_L2 <- read_csv(
   ),
   locale = locale(tz = "Africa/Windhoek")      # the file holds local times, so parse them as such
 )
-```
 
+# read in the hourly data from the airstrip met station
+met_L1 <- read_csv(
+  file.path(DERT_Archives, "OngavaDungDecay", "MetStationData", "metdata_L1.csv"),
+  col_types = cols(
+    datetime             = col_datetime(format = "%Y-%m-%d %H:%M:%S"),
+    source_file          = col_character(),
+    PrevailWindDirection = col_character(),
+    HighWindDirection    = col_character()
+  ),                                          # all other columns are guessed (numeric)
+  locale = locale(tz = "Africa/Windhoek")     # the file holds local times
+)
+```
 
 We consider four models for litter wetness in this analysis:
 
@@ -261,7 +281,7 @@ Leaf wetness probability relies on hourly paired relative humidity and leaf wetn
 The likelihood values are then treated as a fractional duration and is ment to be interpolated as cumulative over the course of a year or more time period (@Evans2020).
 We use probabilities calculated from two Nambia dryland sites and a US mesic grassland with relative humidity binned to a 5% range, bin size was minimum size that exhibited smooth probability function.
 
-### Figure S8: Condensation likelihood function {.unnumbered}
+### Fig: Condensation likelihood function {.unnumbered}
 
 ```{r}
 #| label: EvansCurve
@@ -386,7 +406,7 @@ proxies.df |> summarise(n_missing = sum(is.na(wetDuration_RH)), .by = c(microsit
 
 ```
 
-### Figure S9: Compare condensation likelihood across sites {.unnumbered}
+### Fig: Compare condensation likelihood across sites {.unnumbered}
 
 ```{r}
 #| label: compareRH_site
@@ -404,9 +424,10 @@ ggplot(proxies.df) +
 
 Here we can see ...
 
-Open has lower wet duration from RH than tree, which makes sense.
+Open has lower wet duration from RH for open than tree, which makes sense.
 There's an unexpected decrease in wet duration for the open site with the precipitation treatment.
-NEED TO EXPLORE THIS FURTHER.
+This odd, but see Kestrel data that shows lower RH in the watered than unwatered open site.
+Watering increased forb and grass cover and this led to a decreased in RH??
 
 ## Equilibrium moisture
 
@@ -428,7 +449,7 @@ This function was calibrated for conditions between 10-90% relative humidity.
 We assume that conditions below 10% did not support decomposition and anything above 90% always supported decomposition.
 Decay modifiers between the 10-90% were normalized to the relative moisture content range.
 
-### Table S2: Gibbs equlibrium constants {.unnumbered}
+### Table: Gibbs equlibrium constants {.unnumbered}
 
 ```{r}
 #| label: setGibbsConst
@@ -514,7 +535,7 @@ proxies.df <- proxies.df |>
 
 ```
 
-### Figure S11: Gibbs equilibrium moisture {.unnumbered}
+### Fig: Gibbs equilibrium moisture {.unnumbered}
 
 ```{r}
 #| label: plotGibbsFunction
@@ -534,7 +555,7 @@ ggplot(proxies.df |>
        title = 'Gibbs equilibrium moisture')
 ```
 
-### Figure S12: Gibbs equilibrium intensity {.unnumbered}
+### Fig: Gibbs equilibrium intensity {.unnumbered}
 
 ```{r}
 #| label: plotGibbsModifier
@@ -554,7 +575,7 @@ ggplot(proxies.df |>
        title = 'Gibbs modifier')
 ```
 
-### Figure S13: Compare equilibrium model across resolutions {.unnumbered}
+### Fig: Compare equilibrium model across resolutions {.unnumbered}
 
 ```{r}
 #| label: plotCumGibbsDuration
@@ -569,7 +590,10 @@ ggplot(proxies.df) +
   theme_bw()
 ```
 
-### Figure S14: Compare equilibrium model across treatment {.unnumbered}
+Greater wet duration for the tree microsite than the open microsite, which is consistent with the RH expectations.
+However, greater wet duration for the open microsite with precipitation treatment than without.
+
+### Fig: Compare equilibrium model across treatment {.unnumbered}
 
 ```{r}
 #| label: plotCumGibb_byTreatment
@@ -589,7 +613,7 @@ proxies.df |>
   theme_bw()
 ```
 
-Gibbs moisture content is an equilibrium approximation that uses multi-day protocols when estimating parameters.
+Kathe's comment from original script (does this explain different dynamics relative to RH?): Gibbs moisture content is an equilibrium approximation that uses multi-day protocols when estimating parameters.
 Coming to equilibrium is unlikely to be instantaneous however the relative humidity transition is relatively smooth meaning that the transition is probably faster then lab protocols coming up from an oven-dry standard.
 A daily time step is probably most appropriate for this metric, however this is the most insensitive metric to time steps.
 
@@ -688,7 +712,7 @@ MultiBucket.model <- function(flux, bucketSize_mm = hydroBuckets){
 }
 ```
 
-### Table S3: Bucket model parameters {.unnumbered}
+### Table: Bucket model parameters {.unnumbered}
 
 ```{r}
 #| label: printBucketParam
@@ -767,7 +791,7 @@ proxies.df <- proxies.df |>
 
 ```
 
-### Figure S21: Bucket status over time {.unnumbered}
+### Fig1: Bucket status over time {.unnumbered}
 
 ```{r}
 #| label: plotBuckets
@@ -791,7 +815,7 @@ ggplot(plot.df) +
   
 ```
 
-### Figure S22: Comparison of bucket model by treatment {.unnumbered}
+### Fig: Comparison of bucket model by treatment {.unnumbered}
 
 ```{r}
 #| label: plotBucketProxyTreatment
@@ -815,7 +839,10 @@ proxies.df |>
 
 ```
 
-### Figure S23: Comparison of bucket model by site {.unnumbered}
+Met station (airstrip) data drive PET, so the bucket model is the same for open and tree microsites.
+The Kestrel data is measured at a different height than the assumptions of P-M.
+
+### Fig: Comparison of bucket model by site {.unnumbered}
 
 ```{r}
 #| label: plotBucketProxySite
@@ -875,7 +902,7 @@ proxies.df <- proxies.df |>
          .by = c(microsite, precip))
 ```
 
-### Figure S24: Compare Tri-max by resolution {.unnumbered}
+### Fig: Compare Tri-max by resolution {.unnumbered}
 
 ```{r}
 #| label: plotMaxProxyRes
@@ -890,7 +917,7 @@ ggplot(proxies.df) +
   theme_bw()
 ```
 
-### Figure S25: Compare Tri-max within each treatment {.unnumbered}
+### Fig: Compare Tri-max within each treatment {.unnumbered}
 
 ```{r}
 #| label: plotMaxProxyComponents
@@ -930,7 +957,7 @@ winner_cols <- c(bucket = 'salmon', Evans = 'forestgreen', Gibbs = 'purple3')
 
 ```
 
-#### Figure S26: Tri-max component duration contribution {.unnumbered}
+#### Fig: Tri-max component duration contribution {.unnumbered}
 
 ```{r}
 ggplot(plot.df) +
@@ -940,7 +967,7 @@ ggplot(plot.df) +
   labs(x = NULL, y = 'Wet duration (days)')
 ```
 
-#### Figure S27: Tri-max component sensitivity contribution {.unnumbered}
+#### Fig: Tri-max component sensitivity contribution {.unnumbered}
 
 ```{r}
 ggplot(plot.df) +
@@ -949,14 +976,6 @@ ggplot(plot.df) +
   scale_fill_manual(values = winner_cols, na.value = 'grey', name = 'Winning component') +
   labs(x = NULL, y = 'Fraction of wet duration')
 
-```
-
-```{r}
-#| label: writeProxies
-#| 
-write_csv(proxies.df, file = proxyfilename)
-
-rm(list=setdiff(ls(), keepVars))
 ```
 
 # Session Information
@@ -969,5 +988,3 @@ Below is the session information at the time this code was last run.
 
 sessionInfo()
 ```
-
-# References
