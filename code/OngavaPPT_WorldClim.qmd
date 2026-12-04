@@ -113,17 +113,16 @@ precip_data_2010.2019 <-
 print(summary(precip_data_2010.2019))
 
 # Save the precip_data dataframe as a CSV file to Dropbox
-write.csv(precip_data_2010.2019, 
-          file = file.path(dropbox_path, 
-                           "precip_data_2010.2019.csv"), 
-          row.names = FALSE)
+#write.csv(precip_data_2010.2019, 
+#          file = file.path(dropbox_path, 
+#                           "precip_data_2010.2019.csv"), 
+#          row.names = FALSE)
 
 ```
 
 ### PPT Summaries
 
 #### Monthly PPT (as percentage of annual total)
-
 
 ```{r}
 # Calculate for each month the percentage of the total PPT for that year that fell in that month
@@ -815,11 +814,60 @@ ggsave(filename = file.path(fig_dir, "cumulative_precipitation_plot.jpg"),
 
 ```
 
+```{r}
+# Plot cumulative precipitation (poster version)
+
+base_pt  <- 28
+title_pt <- 28
+line_w   <- 1.8
+
+cumulative_ppt_plot <- ggplot(ongava_ppt_2024_2025, aes(x = Date)) +
+  geom_line(aes(y = Cumulative_PPT_ctrl,     color = "Ambient PPT"),
+            linewidth = line_w) +
+  geom_line(aes(y = Cumulative_PPT_addition, color = "Addition Trt PPT"),
+            linewidth = line_w) +
+  scale_color_manual(values = c("Ambient PPT"                = "saddlebrown",
+                                "Addition Trt PPT" = "#00A2FF")) +
+  scale_x_date(expand = c(0, 0),                      # first date sits on the y-axis
+               date_breaks = "2 months",
+               date_labels = "%b %Y") +
+  scale_y_continuous(limits = c(0, NA),               # y starts at 0
+                     expand = expansion(mult = c(0, 0.05))) +
+  labs(title = "Rainfall Treatments - Cumulative",
+       x = " ",
+       y = "Cumulative Precipitation (mm)",
+       color = NULL) +
+  theme_bw(base_size = base_pt) +
+  theme(
+    plot.title      = element_text(size = title_pt, face = "bold"),
+    axis.title      = element_text(size = base_pt + 2, face = "bold"),
+    axis.text       = element_text(size = base_pt, color = "black"),
+    axis.text.x     = element_text(angle = 45, hjust = 1),
+    axis.ticks      = element_line(linewidth = 1.2),
+    axis.line    = element_line(linewidth = 1.2, color = "black"),  # left and bottom only
+    panel.border = element_blank(),
+    legend.text     = element_text(size = base_pt),
+    legend.position = "inside",
+    legend.position.inside = c(0.25, 0.85),
+    legend.background = element_blank(),
+    legend.key.width  = unit(2, "cm"),                # longer line samples in legend
+    panel.grid      = element_blank()
+  )
+
+cumulative_ppt_plot
+
+# save the plot (10 x 7.5 in at 300 dpi)
+ggsave(filename = file.path(fig_dir, "cumulative_precipitation_plot_POSTER.jpg"),
+       plot = cumulative_ppt_plot,
+       device = "jpeg",
+       width = 10, height = 7.5, dpi = 300)
+```
+
 ### Rainfall additions vs. historical extremes
 
 ```{r}
 
-# plot the WorldClim data versus total rainfal and additions during the experiment
+# plot the WorldClim data versus total rainfall and additions during the experiment
 
 # Filter data to the target range
 ppt_sum_data <- ongava_ppt_2024_2025 |>
@@ -828,40 +876,63 @@ ppt_sum_data <- ongava_ppt_2024_2025 |>
 ambient_total <- sum(ppt_sum_data$CampusPPT, na.rm = TRUE)
 ambient_plus_addition_total <- sum(ppt_sum_data$CampusPPT + ppt_sum_data$PPT_addition_mm_actual, na.rm = TRUE)
 
-rainfall_extremes_1960.2021_vs_2024.2025 <- ggplot(annual_rainfall_1960.2021, 
+# Poster sizing: text sizes below are in points (theme) and mm (annotate; 1 mm ≈ 2.85 pt)
+base_pt   <- 28   # axis text and general text
+title_pt  <- 28
+label_mm  <- 9    # ≈ 26 pt annotations
+line_w    <- 1.8  # thicker lines so they read at a distance
+label_gap <- 50   # mm of PPT between line and label; increase for more space
+
+rainfall_extremes_1960.2021_vs_2024.2025 <- ggplot(annual_rainfall_1960.2021,
       aes(x = rain_year, y = Rainyr_PPT, group = 1)) +
-  geom_line(linewidth = 1) +
+  geom_line(linewidth = line_w, color = "black") +
 
   # Mean and percentile lines
-  geom_hline(yintercept = mean(annual_rainfall_1960.2021$Rainyr_PPT, na.rm = TRUE), 
-             color = "red", linetype = "dashed", size = 1) +
-  geom_hline(yintercept = percentiles[1], color = "blue", linetype = "dotted", size = 1) +
-  geom_hline(yintercept = percentiles[2], color = "darkgreen", linetype = "dotted", size = 1) +
-  geom_hline(yintercept = percentiles[3], color = "darkgreen", linetype = "dotted", size = 1) +
-  geom_hline(yintercept = percentiles[4], color = "blue", linetype = "dotted", size = 1) +
+  geom_hline(yintercept = mean(annual_rainfall_1960.2021$Rainyr_PPT, na.rm = TRUE),
+             color = "red", linetype = "dashed", linewidth = line_w) +
+  geom_hline(yintercept = percentiles[1], color = "blue", linetype = "dotted", linewidth = line_w) +
+  geom_hline(yintercept = percentiles[2], color = "darkgreen", linetype = "dotted", linewidth = line_w) +
+  geom_hline(yintercept = percentiles[3], color = "darkgreen", linetype = "dotted", linewidth = line_w) +
+  geom_hline(yintercept = percentiles[4], color = "blue", linetype = "dotted", linewidth = line_w) +
 
-  # NEW: ambient line (pink)
-  geom_hline(yintercept = ambient_total, color = "deeppink", size = 1) +
-  annotate("text", x = "1994-1995", y = ambient_total + 15,
-           label = "ambient PPT (2024–2025)", color = "deeppink", hjust = 0) +
+# Ambient line (brown)
+#geom_hline(yintercept = ambient_total, color = "brown", linewidth = line_w, linetype = #"longdash") +
 
-  # NEW: ambient + addition line (light blue)
-  geom_hline(yintercept = ambient_plus_addition_total, color = "orange", size = 1) +
-  annotate("text", x = "1994-1995", y = ambient_plus_addition_total - 15,
-           label = "PPT ambient + addition (2024–2025)", color = "orange", hjust = 0) +
+# Ambient + addition line (bright blue, to match its label)
+#geom_hline(yintercept = ambient_plus_addition_total, color = "#00A2FF", linewidth = line_w, #linetype = "longdash") +
+  
+  
+# Ambient (brown): label sits ABOVE the line
+#annotate("text", x = "1994-1995", y = ambient_total + label_gap,
+#         label = "Ambient (2024-5)", color = "brown",
+#         hjust = 0, size = label_mm, fontface = "bold") +
 
-  labs(x = "Rain Year", y = "Precipitation (mm)", 
-       title = "1960–2021 WorldClim2.1 w/ mean and extreme rainfall") +
-  theme_classic() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1),
-        legend.position = "top") +
+# Ambient + addition (bright blue): label sits BELOW the line
+#annotate("text", x = "1994-1995", y = ambient_plus_addition_total - label_gap,
+#         label = "Addition (2024-5)", color = "#00A2FF",
+#         hjust = 0, size = label_mm, fontface = "bold") +
+
+  labs(x = "Rain year", y = "Precipitation (mm)",
+       title = "1960–2021 WorldClim 2.1 mean & extreme PPT") +
+  theme_classic(base_size = base_pt) +
+  theme(
+    plot.title      = element_text(size = title_pt, face = "bold"),
+    axis.title      = element_text(size = base_pt + 2, face = "bold"),
+    axis.text       = element_text(size = base_pt, color = "black"),
+    axis.text.x     = element_text(angle = 45, hjust = 1),
+    axis.line       = element_line(linewidth = 1.2),
+    axis.ticks      = element_line(linewidth = 1.2),
+    legend.position = "top"
+  ) +
+  # fewer x labels so the larger text doesn't crowd (every 10 years)
   scale_x_discrete(breaks = levels(annual_rainfall_1960.2021$rain_year)[
-    seq(1, length(levels(annual_rainfall_1960.2021$rain_year)), by = 5)])
+    seq(1, length(levels(annual_rainfall_1960.2021$rain_year)), by = 10)])
 
 rainfall_extremes_1960.2021_vs_2024.2025
 
-# save the plot
-ggsave(filename = file.path(fig_dir, "1960.2021rainfall_extremes_vs_2024-5experiment.jpg"),
+# save the plot (10 x 7.5 in at 300 dpi = 3000 x 2250 px)
+ggsave(filename = file.path(fig_dir, "1960.2021rainfall_extremes_vs_2024-5experiment_POSTER_nolines.jpg"),
+       plot = rainfall_extremes_1960.2021_vs_2024.2025,
        device = "jpeg",
-       width = 8, height = 6, dpi = 300)
+       width = 10, height = 7.5, dpi = 300)
 ```

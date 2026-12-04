@@ -226,6 +226,7 @@ library(kableExtra)
 library(neonUtilities)
 library(patchwork) #make composition plots
 library(bibtex)
+library(broom)
 ```
 
 ```{r}
@@ -636,6 +637,24 @@ We have code commented out that supports latent heat flux as a net flux (general
 Latent heat flux is provided in \[W m$^{-2}$\], we use the enthalpy of water (2256.5 \[J g$^{-1}$\]) to convert this into mass per hour and further into equivalent liquid volume.
 
 ```{r}
+#| label: defineLitterTypes
+
+# Litter type for this run: "mopane" or "dung"
+litter_type_run <- "dung"
+
+# Litter properties. Capacity (mm water) = depth_mm x bulk density x water holding capacity
+litterTypes <- tribble(
+  ~litter_type, ~depth_mm, ~bulk_density_g_cm3, ~whc_g_g, ~alloc_to_litter,
+  "mopane",     3,         0.1,                 2,        0.5,
+  "dung",       10,         0.2,                 4,        0.5   # placeholder values
+)
+
+litter_par <- litterTypes |> filter(litter_type == litter_type_run)
+stopifnot(nrow(litter_par) == 1)
+```
+
+
+```{r}
 #| label: setUpBucketModel
 
 #Latent heat conversion factor. Recall W m-2 = J s-1 m-2
@@ -645,17 +664,31 @@ convert_fluxH2O <- 1 / 2256.5 * #g water per J (Enthalpy of water vapor)
   60*60 # seconds per hour
 
 #Define the hydrology buckets in mm
-hydroBuckets <- c(#standing = .5, #1 order mag less standing; ignore for study
-                  litter = 3 * 0.1 * 2, #3 mm litter depth 
-                  surface = 10, #10 mm surface soil
-                  top = 100, #100 mm top soil
-                  reserve = 1e4) #reserve is allowed to go negative and Inf
+#ORIGINAL (from Kathe's code)
+#hydroBuckets <- c(#standing = .5, #1 order mag less standing; ignore for study
+#                  litter = 3 * 0.1 * 2, #3 mm litter depth 
+#                  surface = 10, #10 mm surface soil
+#                  top = 100, #100 mm top soil
+#                  reserve = 1e4) #reserve is allowed to go negative and Inf
+
+hydroBuckets <- c(
+  litter  = litter_par$depth_mm * litter_par$bulk_density_g_cm3 * litter_par$whc_g_g,
+  surface = 10,
+  top     = 100,
+  reserve = 1e4)
+
+# ORIGINAL (from Kathe's code)
+#incomingAlloction <- c(
+#  #standing = 0.1, #standing dead interception; ignore for study
+#  litter = 0.5, #litter coverage
+#  surface = 0.5, #surface soil aka bare ground
+#  top = 0, #canopy interception stem flow diverted to top soil
+#  reserve = 0)
 
 incomingAlloction <- c(
-  #standing = 0.1, #standing dead interception; ignore for study
-  litter = 0.5, #litter coverage
-  surface = 0.5, #surface soil aka bare ground
-  top = 0, #canopy interception stem flow diverted to top soil
+  litter  = litter_par$alloc_to_litter,
+  surface = 1 - litter_par$alloc_to_litter,
+  top     = 0,
   reserve = 0)
 
 if(abs(sum(incomingAlloction) - 1) > 1e-6){
@@ -736,6 +769,7 @@ met_pet_hr <- met_L1 |>
   mutate(across(c(metTempC, metDewPointC), ~ if_else(is.nan(.x), NA_real_, .x)))
 
 proxies.df <- proxies.df |>
+  select(-any_of(c('metTempC', 'metDewPointC'))) |>   # makes the chunk safe to re-run
   left_join(met_pet_hr, by = "timeStamp") |>
   mutate(evapo_mm_penmen =
            pmax(0,
@@ -783,6 +817,7 @@ proxies.df <- proxies.df |>
   mutate(bucketFillFrac_litter  = bucketBalance_litter  / hydroBuckets['litter'],
          bucketFillFrac_surface = bucketBalance_surface / hydroBuckets['surface']) |>
   mutate(wetDuration_bucket = bucketFillFrac_litter * obsDurationDay_precipBulk) |>
+  mutate(litter_type = litter_type_run, .before = 1) |>
   mutate(cumWetDuration_bucket =
            if_else(is.na(wetDuration_bucket),
                    NA,
@@ -810,7 +845,8 @@ plot.df <- proxies.df |>
 ggplot(plot.df) +
   geom_line(aes(x = elapsed_days, y = water_mm, color = precip), linewidth = 0.3) +
   facet_grid(bucket ~ microsite, scales = 'free_y') +
-  labs(x = 'Elapsed time (days)', y = 'Water in bucket (mm)', color = 'Precipitation') +
+  labs(title = paste('Litter type:', litter_type_run),
+       x = 'Elapsed time (days)', y = 'Water in bucket (mm)', color = 'Precipitation') +
   theme_bw()
   
 ```
@@ -823,7 +859,7 @@ ggplot(plot.df) +
 ggplot(proxies.df) +
   geom_line(aes(x = elapsed_days, y = cumWetDuration_bucket,
                 color = microsite, linetype = precip)) +
-  labs(title = 'Bucket-model proxy',
+  labs(title = paste('Bucket Model, Litter type:', litter_type_run),
        x = 'Elapsed time (days)',
        y = 'Cumulative duration litter is wet (days)',
        color = 'Microsite', linetype = 'Precipitation') +
@@ -849,7 +885,7 @@ The Kestrel data is measured at a different height than the assumptions of P-M.
 
 ggplot(proxies.df |> filter(microsite == first(microsite))) +
   geom_line(aes(x = elapsed_days, y = cumWetDuration_bucket, color = precip)) +
-  labs(title = 'Bucket-model proxy',
+  labs(title = paste('Bucket Model, Litter type:', litter_type_run),
        subtitle = 'Same for open and tree microsites (met-station rain and PET only)',
        x = 'Elapsed time (days)',
        y = 'Cumulative duration litter is wet (days)',
@@ -902,6 +938,15 @@ proxies.df <- proxies.df |>
          .by = c(microsite, precip))
 ```
 
+```{r}
+# save a snapshot of the proxies.df for later use in the manuscript
+proxy_snap <- proxies.df |>
+  select(microsite, precip, timeStamp, elapsed_days, litter_type,
+         starts_with("cumWetDuration_"))
+saveRDS(proxy_snap, paste0("proxy_snap_", litter_type_run, ".rds"))   # use any path you like
+```
+
+
 ### Fig: Compare Tri-max by resolution {.unnumbered}
 
 ```{r}
@@ -911,6 +956,7 @@ ggplot(proxies.df) +
   geom_line(aes(x = elapsed_days, y = cumWetDuration_max,
                 color = microsite, linetype = precip)) +
   labs(title = 'Max-model proxy',
+       subtitle = paste('Litter type:', litter_type_run),
        x = 'Elapsed time (days)',
        y = 'Cumulative duration litter is wet (days)',
        color = 'Microsite', linetype = 'Precipitation') +
@@ -934,6 +980,7 @@ proxies.df |>
   geom_line(aes(x = elapsed_days, y = cumWetDuration, color = Proxy)) +
   facet_grid(microsite ~ precip) +
   labs(title = 'Comparison of wetness proxies',
+       subtitle = paste('Litter type:', litter_type_run),
        x = 'Elapsed time (days)',
        y = 'Cumulative duration litter is wet (days)') +
   theme_bw()
@@ -964,7 +1011,8 @@ ggplot(plot.df) +
   geom_col(aes(x = microsite, y = wetDuration, fill = max_componetWinner)) +
   facet_wrap(~ precip) +
   scale_fill_manual(values = winner_cols, na.value = 'grey', name = 'Winning component') +
-  labs(x = NULL, y = 'Wet duration (days)')
+  labs(title = paste('Litter type:', litter_type_run), 
+       x = NULL, y = 'Wet duration (days)')
 ```
 
 #### Fig: Tri-max component sensitivity contribution {.unnumbered}
@@ -974,9 +1022,553 @@ ggplot(plot.df) +
   geom_col(aes(x = microsite, y = fraction_contribution, fill = max_componetWinner)) +
   facet_wrap(~ precip) +
   scale_fill_manual(values = winner_cols, na.value = 'grey', name = 'Winning component') +
-  labs(x = NULL, y = 'Fraction of wet duration')
+  labs(title = paste('Litter type:', litter_type_run), x = NULL, y = 'Fraction of wet duration')
 
 ```
+
+```{r}
+target_days <- c(0, 122, 244, 366, 487)
+
+proxy_labels <- c(cumWetDuration_RH            = "Condensation likelihood",
+                  cumWetDuration_GibbsMoisture = "Equilibrium moisture",
+                  cumWetDuration_bucket        = "Bucket model",
+                  cumWetDuration_max           = "Tri-max")
+
+# value of each cumulative proxy at (or just before) each target day
+proxy_at_times <- bind_rows(readRDS("proxy_snap_mopane.rds"),
+                            readRDS("proxy_snap_dung.rds")) |>
+  pivot_longer(starts_with("cumWetDuration_"),
+               names_to = "proxy", values_to = "cumWet") |>
+  filter(!is.na(cumWet)) |>
+  cross_join(tibble(ElapsedDays = target_days)) |>
+  filter(elapsed_days <= ElapsedDays + 1e-6) |>
+  slice_max(elapsed_days, n = 1,
+            by = c(litter_type, microsite, precip, proxy, ElapsedDays)) |>
+  transmute(LitterType = litter_type, Microsite = microsite, WaterTrt = precip,
+            proxy = factor(proxy, levels = names(proxy_labels), labels = proxy_labels),
+            ElapsedDays, cumWet)
+
+proxy_vs_mass <- LitterMass |>
+  select(LitterType, Microsite, WaterTrt, ElapsedDays,
+         PctAFDM_Remaining, PctAFDM_Remaining) |>
+  inner_join(proxy_at_times,
+             by = c("LitterType", "Microsite", "WaterTrt", "ElapsedDays"))
+proxy_vs_mass <- proxy_vs_mass |>
+  arrange(LitterType, Microsite, WaterTrt, proxy, ElapsedDays)
+```
+
+```{r}
+ggplot(proxy_vs_mass,
+       aes(x = cumWet, y = PctAFDM_Remaining,
+           color = WaterTrt, shape = Microsite)) +
+  geom_line(aes(group = interaction(Microsite, WaterTrt)), linewidth = 0.3) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c("blue", "black")) +
+  facet_grid(LitterType ~ proxy, scales = "free_x") +
+  labs(x = "Cumulative wet duration (days)",
+       y = "Mean Ash-Free Dry Mass Remaining (%)",
+       color = "Water treatment") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+
+# Box plots of the individual samples, with a line through the median for each group and sampling time.
+box_dat <- proxy_vs_mass |>
+  ungroup() |>
+  summarise(stats  = list(boxplot.stats(PctAFDM_Remaining)$stats),
+            cumWet = first(cumWet),          # same for every sample in a cell
+            n      = n(),
+            .by = c(LitterType, Microsite, WaterTrt, proxy, ElapsedDays)) |>
+  mutate(ymin   = map_dbl(stats, 1),
+         lower  = map_dbl(stats, 2),
+         middle = map_dbl(stats, 3),
+         upper  = map_dbl(stats, 4),
+         ymax   = map_dbl(stats, 5)) |>
+  mutate(w = 0.04 * (max(cumWet) - min(cumWet)),
+         .by = c(LitterType, proxy))
+
+ggplot(box_dat, aes(x = cumWet, color = WaterTrt, fill = WaterTrt)) +
+  # every individual sample, faint
+  geom_point(data = proxy_vs_mass,
+             aes(y = PctAFDM_Remaining, shape = Microsite),
+             alpha = 0.3, size = 1.2) +
+  # one box per group and sampling time
+  geom_boxplot(aes(ymin = ymin, lower = lower, middle = middle,
+                   upper = upper, ymax = ymax, width = w,
+                   linetype = Microsite,
+                   group = interaction(Microsite, WaterTrt, ElapsedDays)),
+               stat = "identity", alpha = 0.2, linewidth = 0.4) +
+  # line through the medians, in time order
+  geom_line(aes(y = middle, linetype = Microsite,
+                group = interaction(Microsite, WaterTrt)),
+            linewidth = 0.3) +
+  scale_color_manual(values = c("blue", "black")) +
+  scale_fill_manual(values = c("blue", "black")) +
+  facet_grid(LitterType ~ proxy, scales = "free_x") +
+  labs(x = "Cumulative wet duration (days)",
+       y = "Ash-Free Dry Mass Remaining (%)",
+       color = "Water treatment", fill = "Water treatment") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+
+```
+# Fit exponential decay models
+
+```{r}
+#| label: Build Long DF
+
+decay_dat <- bind_rows(
+  # one "driver" per wetness proxy: x = cumulative wet days
+  proxy_vs_mass |>
+    transmute(LitterType, Microsite, WaterTrt, ElapsedDays,
+              driver = as.character(proxy),
+              x = cumWet,
+              M = PctAFDM_Remaining),
+  # baseline driver: x = elapsed days
+  proxy_vs_mass |>
+    distinct(LitterType, Microsite, WaterTrt, ElapsedDays,
+             PctAFDM_Remaining) |>
+    transmute(LitterType, Microsite, WaterTrt, ElapsedDays,
+              driver = "Elapsed days",
+              x = ElapsedDays,
+              M = PctAFDM_Remaining)
+) 
+
+decay_dat <- decay_dat |> ungroup()
+```
+
+```{r}
+#| label: fit decay curves
+
+# Small-sample corrected AIC for an nls fit (used in the "Test Model Fits" section)
+# k is fitted per unit of x (days); tables report k_yr in y-1
+days_per_year <- 365.25
+
+aicc_nls <- function(m) {
+  K <- attr(logLik(m), "df")      # parameters + residual variance
+  n <- nobs(m)
+  AIC(m) + 2 * K * (K + 1) / (n - K - 1)
+}
+
+fit_one <- function(d) {
+  M0_start <- mean(d$M[d$x == min(d$x)])
+  m_last   <- mean(d$M[d$x == max(d$x)])
+  k0 <- max(-log(m_last / M0_start) / (max(d$x) - min(d$x)), 1e-6)
+  m <- tryCatch(nls(M ~ M0 * exp(-k * x), data = d,
+                    start = list(M0 = M0_start, k = k0)),
+                error = function(e) NULL)
+  if (is.null(m)) return(tibble(M0 = NA_real_, k = NA_real_, k_yr = NA_real_, k_yr_se = NA_real_,
+                                r2 = NA_real_, half_life_yr = NA_real_,
+                                aicc = NA_real_, n = nrow(d)))
+  sse <- sum(resid(m)^2)
+  sst <- sum((d$M - mean(d$M))^2)
+  tibble(M0 = coef(m)[["M0"]],
+         k = coef(m)[["k"]],
+         k_yr = coef(m)[["k"]] * days_per_year,
+         k_yr_se = summary(m)$coefficients["k", "Std. Error"] * days_per_year,
+         r2 = 1 - sse / sst,
+         half_life_yr = log(2) / (coef(m)[["k"]] * days_per_year),
+         aicc = aicc_nls(m),
+         n = nrow(d))
+}
+
+decay_fits <- decay_dat |>
+  ungroup() |>
+  nest(data = everything(), .by = c(LitterType, Microsite, WaterTrt, driver)) |>
+  mutate(res = map(data, fit_one)) |>
+  unnest(res) |>
+  select(-data)
+
+decay_fits |> arrange(LitterType, driver, Microsite, WaterTrt)
+```
+
+```{r}
+#| label: plotDecayCurves
+
+decay_curves <- decay_dat |>
+  summarise(xmax = max(x), .by = c(LitterType, Microsite, WaterTrt, driver)) |>
+  left_join(decay_fits |> select(LitterType, Microsite, WaterTrt, driver, M0, k),
+            by = c("LitterType", "Microsite", "WaterTrt", "driver")) |>
+  mutate(x = map(xmax, ~ seq(0, .x, length.out = 100))) |>
+  unnest(x) |>
+  mutate(M = M0 * exp(-k * x))
+
+decay_box <- decay_dat |>
+  ungroup() |>
+  mutate(g = as.integer(interaction(Microsite, WaterTrt))) |>
+  mutate(w = 0.025 * (max(x) - min(x)),
+         x_box = x + if_else(driver == "Elapsed days",
+                             (g - 2.5) * 1.1 * w, 0),
+         .by = c(LitterType, driver))
+
+box_dat <- decay_box |>
+  summarise(stats = list(boxplot.stats(M)$stats),
+            x_box = first(x_box),
+            w     = first(w),
+            n     = n(),
+            .by = c(LitterType, Microsite, WaterTrt, driver, ElapsedDays)) |>
+  mutate(ymin   = map_dbl(stats, 1),
+         lower  = map_dbl(stats, 2),
+         middle = map_dbl(stats, 3),
+         upper  = map_dbl(stats, 4),
+         ymax   = map_dbl(stats, 5))
+
+driver_order <- c("Elapsed days", "Bucket model", "Condensation likelihood",
+                  "Equilibrium moisture", "Tri-max")
+
+decay_box    <- decay_box    |> mutate(driver = factor(driver, levels = driver_order))
+box_dat      <- box_dat      |> mutate(driver = factor(driver, levels = driver_order))
+decay_curves <- decay_curves |> mutate(driver = factor(driver, levels = driver_order))
+
+ggplot() +
+  # individual samples, faint
+  geom_point(data = decay_box,
+             aes(x = x_box, y = M, color = WaterTrt, shape = Microsite),
+             alpha = 0.3, size = 1.2) +
+  # one box per group and sampling time
+  geom_boxplot(data = box_dat,
+               aes(x = x_box, ymin = ymin, lower = lower, middle = middle,
+                   upper = upper, ymax = ymax, width = w,
+                   color = WaterTrt, fill = WaterTrt, linetype = Microsite,
+                   group = interaction(Microsite, WaterTrt, ElapsedDays)),
+               stat = "identity", alpha = 0.2, linewidth = 0.4) +
+  # fitted exponential decay curves
+  geom_line(data = decay_curves,
+            aes(x = x, y = M, color = WaterTrt, linetype = Microsite,
+                group = interaction(Microsite, WaterTrt)),
+            linewidth = 0.6) +
+  scale_color_manual(values = c("blue", "black")) +
+  scale_fill_manual(values = c("blue", "black")) +
+  facet_grid(LitterType ~ driver, scales = "free_x") +
+  labs(x = "Cumulative wet duration (days) or elapsed days",
+       y = "Ash-Free Dry Mass Remaining (%)",
+       color = "Water treatment", fill = "Water treatment") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+
+ggplot(decay_dat, aes(x = x, y = M, color = WaterTrt, shape = Microsite)) +
+  geom_line(data = decay_curves,
+            aes(linetype = Microsite, group = interaction(Microsite, WaterTrt)),
+            linewidth = 0.5) +
+ # geom_errorbar(aes(ymin = M - SE, ymax = M + SE), width = 0) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c("blue", "black")) +
+  facet_grid(LitterType ~ driver, scales = "free_x") +
+  labs(x = "Cumulative wet duration (days) or elapsed days",
+       y = "Mean Ash-Free Dry Mass Remaining (%)",
+       color = "Water treatment") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+```
+# Test Model Fits
+
+AICc compares how well each wetness driver explains mass loss.
+It is only valid when every driver is fitted to the same samples, so first check that each driver has the same number of samples in each group.
+
+```{r}
+#| label: check-sample-sizes
+
+# every driver should show the same n within a group
+decay_dat |>
+  count(LitterType, Microsite, WaterTrt, driver) |>
+  pivot_wider(names_from = driver, values_from = n)
+```
+
+## Separate fit for each group
+
+Each litter type × microsite × water treatment group gets its own M0 and k (`decay_fits`, from the fitting chunk above).
+Here the drivers are compared within each group.
+dAICc is the difference from the best driver for that group (0 = best); weight is the relative support for each driver within the group.
+
+```{r}
+#| label: aicc-by-group
+
+decay_fits <- decay_fits |>
+  mutate(dAICc = aicc - min(aicc, na.rm = TRUE),
+         weight = exp(-dAICc / 2) / sum(exp(-dAICc / 2), na.rm = TRUE),
+         .by = c(LitterType, Microsite, WaterTrt))
+
+# summary across groups: lower mean dAICc and more "best" groups = better driver
+decay_fits |>
+  summarise(mean_dAICc = mean(dAICc, na.rm = TRUE),
+            n_best = sum(dAICc == 0, na.rm = TRUE),
+            n_groups = n(),
+            .by = c(LitterType, driver)) |>
+  arrange(LitterType, mean_dAICc)
+```
+
+## One shared curve per litter type and microsite
+
+A driver that works should collapse the water treatments onto a single decay curve within each microsite.
+Here one M0 and one k are fitted to the Ctrl and Addition samples together, separately for each litter type, microsite and driver.
+The day 0 samples were copied across both water treatments (see duplicate-time-0 in MassLoss), so they are kept only once here to avoid counting the same bags twice.
+
+```{r}
+#| label: aicc-pooled
+
+fit_pooled <- function(d) {
+  M0_start <- mean(d$M[d$x == min(d$x)])
+  m_last   <- mean(d$M[d$x == max(d$x)])
+  k0 <- max(-log(m_last / M0_start) / (max(d$x) - min(d$x)), 1e-6)
+  m <- tryCatch(nls(M ~ M0 * exp(-k * x), data = d,
+                    start = list(M0 = M0_start, k = k0)),
+                error = function(e) NULL)
+  if (is.null(m)) return(tibble(M0 = NA_real_, k = NA_real_, k_yr = NA_real_, r2 = NA_real_, aicc = NA_real_, n = nrow(d)))
+  r2 <- 1 - sum(resid(m)^2) / sum((d$M - mean(d$M))^2)   # pseudo-R2 for a nonlinear fit
+  tibble(M0 = coef(m)[["M0"]], k = coef(m)[["k"]], k_yr = coef(m)[["k"]] * days_per_year, r2 = r2, aicc = aicc_nls(m), n = nrow(d))
+}
+
+pooled_fits <- decay_dat |>
+  ungroup() |>
+  # keep one copy of the day 0 samples (the Ctrl copy) within each microsite; later times are untouched
+  filter(ElapsedDays > 0 | WaterTrt == "Ctrl") |>
+  nest(data = everything(), .by = c(LitterType, Microsite, driver)) |>
+  mutate(res = map(data, fit_pooled)) |>
+  unnest(res) |>
+  select(-data) |>
+  mutate(dAICc = aicc - min(aicc, na.rm = TRUE), .by = c(LitterType, Microsite)) |>
+  arrange(LitterType, Microsite, dAICc)
+
+pooled_fits
+```
+
+## Figure: microsites on the same panel
+
+Open and tree samples are shown together in each panel, with a separate curve for each microsite (Ctrl and Addition pooled within each microsite, as in the fits above).
+Symbols distinguish the microsites; line and text color match the microsite curve.
+The text gives dAICc (within litter type and microsite) and R2 for each curve.
+
+```{r}
+#| label: plotMicrositeCurves
+#| fig-width: 12
+#| fig-height: 5
+
+ms_dat <- decay_dat |>
+  ungroup() |>
+  filter(ElapsedDays > 0 | WaterTrt == "Ctrl") |>
+  mutate(driver = factor(driver, levels = driver_order))
+
+ms_fits <- pooled_fits |>
+  mutate(driver = factor(driver, levels = driver_order),
+         label = paste0(Microsite, ": dAICc = ", round(dAICc, 1), ", R2 = ", round(r2, 2)))
+
+ms_curves <- ms_dat |>
+  summarise(xmax = max(x), .by = c(LitterType, Microsite, driver)) |>
+  left_join(ms_fits |> select(LitterType, Microsite, driver, M0, k),
+            by = c("LitterType", "Microsite", "driver")) |>
+  mutate(x = map(xmax, ~ seq(0, .x, length.out = 100))) |>
+  unnest(x) |>
+  mutate(M = M0 * exp(-k * x))
+
+ggplot() +
+  geom_point(data = ms_dat,
+             aes(x = x, y = M, shape = Microsite),
+             color = "gray40", alpha = 0.5, size = 1.5) +
+  geom_line(data = ms_curves,
+            aes(x = x, y = M, color = Microsite), linewidth = 0.9) +
+  geom_text(data = ms_fits,
+            aes(x = Inf, y = Inf, label = label, color = Microsite,
+                vjust = if_else(Microsite == first(sort(unique(Microsite))), 1.5, 3.2)),
+            hjust = 1.05, size = 3) +
+  scale_color_manual(values = c(open = "darkorange", tree = "darkgreen")) +
+  facet_grid(LitterType ~ driver, scales = "free_x") +
+  labs(x = "Cumulative wet duration (days) or elapsed days",
+       y = "Ash-Free Dry Mass Remaining (%)",
+       color = "Microsite", shape = "Microsite") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+```
+
+## Figure: pooled decay curves
+
+One curve per litter type, microsite and driver, fitted to the Ctrl and Addition samples together (day 0 kept once).
+Points are the individual samples, colored by water treatment.
+The label in each panel is dAICc within that litter type and microsite (0 = best driver); a driver that collapses the water treatments onto one curve should sit close to both colors of points.
+
+```{r}
+#| label: plotPooledCurves
+#| fig-width: 12
+#| fig-height: 8
+
+# samples used in the pooled fit (same filter as above)
+pooled_dat <- decay_dat |>
+  ungroup() |>
+  filter(ElapsedDays > 0 | WaterTrt == "Ctrl") |>
+  mutate(driver = factor(driver, levels = driver_order))
+
+pooled_fits <- pooled_fits |>
+  mutate(driver = factor(driver, levels = driver_order))
+
+# fitted curve for each litter type x microsite x driver, over the range of x in that panel
+pooled_curves <- pooled_dat |>
+  summarise(xmax = max(x), .by = c(LitterType, Microsite, driver)) |>
+  left_join(pooled_fits |> select(LitterType, Microsite, driver, M0, k),
+            by = c("LitterType", "Microsite", "driver")) |>
+  mutate(x = map(xmax, ~ seq(0, .x, length.out = 100))) |>
+  unnest(x) |>
+  mutate(M = M0 * exp(-k * x))
+
+ggplot() +
+  geom_point(data = pooled_dat,
+             aes(x = x, y = M, color = WaterTrt),
+             alpha = 0.5, size = 1.5) +
+  geom_line(data = pooled_curves,
+            aes(x = x, y = M), color = "black", linewidth = 0.8) +
+  geom_text(data = pooled_fits,
+            aes(x = Inf, y = Inf, label = paste0("dAICc = ", round(dAICc, 1), "\nR2 = ", round(r2, 2))),
+            hjust = 1.1, vjust = 1.5, size = 3.5) +
+  scale_color_manual(values = c("blue", "gray40")) +
+  facet_grid(LitterType + Microsite ~ driver, scales = "free_x") +
+  labs(x = "Cumulative wet duration (days) or elapsed days",
+       y = "Ash-Free Dry Mass Remaining (%)",
+       color = "Water treatment") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+```
+
+## One shared curve per litter type (open and tree combined)
+
+Here the open and tree microsites are condensed as well as the water treatments, so one M0 and one k are fitted per litter type and driver, using all four microsite x water groups together.
+A driver that works well should put open and tree, Ctrl and Addition on the same curve.
+The day 0 samples were copied across all four microsite x water combinations, so only one copy (Ctrl, open) is kept.
+
+```{r}
+#| label: aicc-pooled-microsites
+
+# one copy of day 0 (Ctrl, open); later times are untouched
+pooled_all_dat <- decay_dat |>
+  ungroup() |>
+  filter(ElapsedDays > 0 | (WaterTrt == "Ctrl" & Microsite == "open")) |>
+  mutate(driver = factor(driver, levels = driver_order))
+
+pooled_all_fits <- pooled_all_dat |>
+  mutate(driver = as.character(driver)) |>
+  nest(data = everything(), .by = c(LitterType, driver)) |>
+  mutate(res = map(data, fit_pooled)) |>
+  unnest(res) |>
+  select(-data) |>
+  mutate(dAICc = aicc - min(aicc, na.rm = TRUE), .by = LitterType) |>
+  arrange(LitterType, dAICc)
+
+pooled_all_fits
+```
+
+```{r}
+#| label: plotPooledAllCurves
+#| fig-width: 14
+#| fig-height: 7.5
+
+pooled_all_fits <- pooled_all_fits |>
+  mutate(driver = factor(driver, levels = driver_order))
+
+# drivers whose curve is extended past the data (dotted) out to x = 120
+extend_drivers <- c("Bucket model", "Condensation likelihood", "Equilibrium moisture")
+
+pooled_all_curves <- pooled_all_dat |>
+  summarise(xmax = max(x), .by = c(LitterType, driver)) |>
+  left_join(pooled_all_fits |> select(LitterType, driver, M0, k),
+            by = c("LitterType", "driver")) |>
+  mutate(xend = if_else(driver %in% extend_drivers, pmax(xmax, 120), xmax),
+         x = map2(xmax, xend, ~ sort(unique(c(seq(0, .y, length.out = 200), .x))))) |>
+  unnest(x) |>
+  mutate(M = M0 * exp(-k * x))
+
+pooled_all_plot <- ggplot() +
+  geom_point(data = pooled_all_dat,
+             aes(x = x, y = M, color = WaterTrt, shape = Microsite),
+             alpha = 0.6, size = 3.5) +
+  # solid within the data range, dotted where extended beyond the data
+  geom_line(data = pooled_all_curves |> filter(x <= xmax),
+            aes(x = x, y = M), color = "black", linewidth = 1.8) +
+  geom_line(data = pooled_all_curves |> filter(x >= xmax, xend > xmax),
+            aes(x = x, y = M), color = "black", linewidth = 1.8, linetype = "dotted") +
+  # three separate labels so every line is the same size (nested atop() shrinks text)
+  geom_text(data = pooled_all_fits |>
+              mutate(lab = paste0("dAICc==", round(dAICc, 1))),
+            aes(x = Inf, y = Inf, label = lab),
+            parse = TRUE, hjust = 1.05, vjust = 1.2, size = 6) +
+  geom_text(data = pooled_all_fits |>
+              mutate(lab = paste0("R^2==", round(r2, 2))),
+            aes(x = Inf, y = Inf, label = lab),
+            parse = TRUE, hjust = 1.05, vjust = 2.1, size = 6) +
+  geom_text(data = pooled_all_fits |>
+              mutate(lab = paste0("italic(k)==", round(k_yr, 2), "~y^-1")),
+            aes(x = Inf, y = Inf, label = lab),
+            parse = TRUE, hjust = 1.05, vjust = 3.0, size = 6) +
+  scale_color_manual(values = c(Ctrl = "gray40", Addition = "blue"),
+                     breaks = c("Ctrl", "Addition"),
+                     labels = c("Ambient", "Addition")) +
+  facet_grid(LitterType ~ driver, scales = "free_x",
+             labeller = labeller(driver = \(x) sub("Condensation likelihood", "Condens. likelihood", x))) +
+  # x range: 0-500 for elapsed days, 0-120 for the wetness proxies (points beyond are clipped, not dropped)
+  ggh4x::facetted_pos_scales(
+    x = list(driver == "Elapsed days" ~ scale_x_continuous(limits = c(0, 500), oob = scales::oob_keep),
+             driver != "Elapsed days" ~ scale_x_continuous(limits = c(0, 120), oob = scales::oob_keep))) +
+  labs(x = "Elapsed time or cumulative wet duration (days)",
+       y = "Ash-Free Dry Mass Remaining (%)",
+       color = "Water treatment", shape = "Microsite") +
+  theme_bw(base_size = 22) +
+  theme(panel.grid = element_blank(),
+        legend.position = "bottom",
+        legend.box = "horizontal",
+        legend.margin = margin(0, 0, 0, 0),
+        legend.box.spacing = unit(0, "pt"),
+        legend.background = element_blank(),
+        legend.key = element_blank(),
+        legend.key.size = unit(0.9, "lines"),
+        legend.title = element_blank(),
+        legend.text = element_text(size = 15),
+        strip.text = element_text(size = 18),
+        axis.text = element_text(size = 18),
+        axis.text.x = element_text(size = 14))
+
+pooled_all_plot
+
+# save for the poster (same figure folder as the cumulative precipitation plot)
+fig_dir <- file.path(DERT_Archives, "OngavaDungDecay", "R_output", "figures")
+ggsave(filename = file.path(fig_dir, "DecayMoistureModelsPOSTER.jpg"),
+       plot = pooled_all_plot,
+       device = "jpeg",
+       width = 14, height = 7.5, dpi = 300)
+```
+
+
+
+## Figure: decay rate, dung vs mopane
+
+Decay rate (k_yr, y-1) from the separate fit for each litter type x microsite x water treatment group, with all drivers in one panel.
+Mopane k_yr is on the x axis and dung k_yr on the y axis, with +/- 1 SE in each direction.
+Color = driver, shape = microsite, and fill = water treatment (solid = Addition, pale = Ctrl).
+The dashed line is 1:1: points above it decayed faster in dung than in mopane.
+For the proxy drivers k_yr is per 365.25 days of wet time, so it is not a calendar-time rate; compare the pattern relative to the 1:1 line more than the absolute values between drivers.
+
+```{r}
+#| label: plotKByLitter
+#| fig-width: 8
+#| fig-height: 6.5
+
+k_dat <- decay_fits |>
+  ungroup() |>
+  select(LitterType, Microsite, WaterTrt, driver, k_yr, k_yr_se) |>
+  pivot_wider(names_from = LitterType, values_from = c(k_yr, k_yr_se)) |>
+  mutate(driver = factor(driver, levels = driver_order))
+
+ggplot(k_dat, aes(x = k_yr_mopane, y = k_yr_dung, color = driver, fill = driver,
+                  shape = Microsite, alpha = WaterTrt)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "gray60") +
+  geom_errorbar(aes(ymin = k_yr_dung - k_yr_se_dung, ymax = k_yr_dung + k_yr_se_dung), width = 0) +
+  geom_errorbarh(aes(xmin = k_yr_mopane - k_yr_se_mopane, xmax = k_yr_mopane + k_yr_se_mopane), height = 0) +
+  geom_point(size = 3.5) +
+  scale_shape_manual(values = c(open = 21, tree = 24)) +
+  scale_alpha_manual(values = c(Addition = 1, Ctrl = 0.25)) +
+  guides(fill = "none") +
+  coord_cartesian(xlim = c(0, 38), ylim = c(0, 38)) +
+  labs(x = expression(k[yr]~mopane~(y^-1)),
+       y = expression(k[yr]~dung~(y^-1)),
+       color = "Driver", shape = "Microsite", alpha = "Water treatment") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank())
+```
+
 
 # Session Information
 
@@ -988,3 +1580,7 @@ Below is the session information at the time this code was last run.
 
 sessionInfo()
 ```
+```{r}
+
+```
+
